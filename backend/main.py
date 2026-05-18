@@ -297,6 +297,15 @@ def _migrate_columns() -> None:
     migrations = [
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS password_hash TEXT",
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS customer_id INTEGER REFERENCES customers(id) ON DELETE CASCADE",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS claim_type TEXT",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS incident_date TEXT",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS description TEXT",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'submitted'",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS admin_notes TEXT",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     ]
     for statement in migrations:
         _db_execute(statement)
@@ -819,18 +828,20 @@ def create_claim(
 
 @app.get("/api/claims")
 def list_customer_claims(customer: Annotated[dict[str, Any], Depends(get_current_customer)]) -> dict[str, Any]:
+    customer_id = customer["id"]
     rows = _db_fetchall(
         """
-        SELECT c.id, c.application_id, c.claim_type, c.incident_date, c.description,
-               c.status, c.admin_notes, c.reviewed_at, c.created_at,
-               COUNT(d.id) AS document_count
-        FROM claims c
-        LEFT JOIN claim_documents d ON d.claim_id = c.id
-        WHERE c.customer_id = %s
-        GROUP BY c.id
-        ORDER BY c.created_at DESC
+        SELECT cl.id, cl.application_id, cl.claim_type, cl.incident_date, cl.description,
+               cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at,
+               COUNT(doc.id) AS document_count
+        FROM claims cl
+        LEFT JOIN applications a ON a.id = cl.application_id
+        LEFT JOIN claim_documents doc ON doc.claim_id = cl.id
+        WHERE cl.customer_id = %s OR a.customer_id = %s
+        GROUP BY cl.id
+        ORDER BY cl.created_at DESC
         """,
-        (customer["id"],),
+        (customer_id, customer_id),
     )
     return {"claims": rows}
 
@@ -897,15 +908,17 @@ def admin_claims(_admin: Annotated[None, Depends(get_admin_session)]) -> dict[st
     rows = _db_fetchall(
         """
         SELECT
-          c.id, c.application_id, c.claim_type, c.incident_date, c.description,
-          c.status, c.admin_notes, c.reviewed_at, c.created_at,
+          cl.id, cl.application_id, cl.claim_type, cl.incident_date, cl.description,
+          cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at,
           cu.name AS customer_name, cu.email AS customer_email,
-          COUNT(d.id) AS document_count
-        FROM claims c
-        JOIN customers cu ON cu.id = c.customer_id
-        LEFT JOIN claim_documents d ON d.claim_id = c.id
-        GROUP BY c.id, cu.name, cu.email
-        ORDER BY c.created_at DESC
+          COUNT(doc.id) AS document_count
+        FROM claims cl
+        LEFT JOIN applications a ON a.id = cl.application_id
+        LEFT JOIN customers cu ON cu.id = COALESCE(cl.customer_id, a.customer_id)
+        LEFT JOIN claim_documents doc ON doc.claim_id = cl.id
+        GROUP BY cl.id, cl.application_id, cl.claim_type, cl.incident_date, cl.description,
+                 cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at, cu.name, cu.email
+        ORDER BY cl.created_at DESC
         """
     )
     return {"claims": rows}
