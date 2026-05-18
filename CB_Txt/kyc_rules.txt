@@ -1,0 +1,161 @@
+================================================================================
+                       VERIShield INSURANCE GROUP
+               KNOW YOUR CUSTOMER (KYC) POLICY & GUIDELINES
+                        Effective Date: 01 January 2026
+================================================================================
+
+1. INTRODUCTION & REGULATORY BASIS
+--------------------------------------------------------------------------------
+VeriShield Insurance Group is committed to full compliance with the Prevention
+of Money Laundering Act, 2002 (PMLA), IRDAI KYC Guidelines, and the Prevention
+of Money Laundering (Maintenance of Records) Rules, 2005.
+
+These guidelines apply to all individual, corporate, and group policyholders.
+KYC verification is mandatory before policy issuance and at the time of claim
+payment exceeding Rs. 1,00,000.
+
+Failure to provide complete KYC documents will result in suspension of policy
+issuance or claim processing.
+
+--------------------------------------------------------------------------------
+2. APPLICABILITY
+--------------------------------------------------------------------------------
+KYC norms apply to:
+  • New policyholders — individual and group.
+  • Existing policyholders renewing after a lapse of more than 3 years.
+  • All claimants at the time of claim settlement above Rs. 1,00,000.
+  • Nominees receiving death benefit in excess of Rs. 1,00,000.
+  • Policyholders whose annual premium exceeds Rs. 50,000 (non-life) or
+    Rs. 1,00,000 (life).
+  • Any transaction flagged by VeriShield's AML system.
+
+--------------------------------------------------------------------------------
+3. ACCEPTED KYC DOCUMENTS
+--------------------------------------------------------------------------------
+
+3.1 PROOF OF IDENTITY (any one):
+  • Aadhaar Card (mandatory for Aadhaar-based e-KYC)
+  • Permanent Account Number (PAN) Card
+  • Passport (valid, not expired)
+  • Voter's Identity Card (EPIC) issued by ECI
+  • Driving Licence (current and valid)
+  • NREGA Job Card (for rural applicants)
+  • NPR letter with photograph
+  • Any other document notified by IRDAI
+
+3.2 PROOF OF ADDRESS (any one):
+  • Aadhaar Card
+  • Passport
+  • Voter's Identity Card
+  • Driving Licence
+  • Utility Bill (electricity / telephone / water / gas) — not older than 3 months
+  • Bank or Post Office passbook / account statement — not older than 3 months
+  • Registered rent agreement
+  • Domicile certificate issued by competent authority
+
+3.3 PROOF OF DATE OF BIRTH (for Life Insurance — any one):
+  • Aadhaar Card
+  • Birth Certificate issued by Municipal Authority
+  • Passport
+  • School Leaving / 10th Board Certificate
+  • Driving Licence
+
+--------------------------------------------------------------------------------
+4. KYC METHODS ACCEPTED
+--------------------------------------------------------------------------------
+
+  Physical KYC       : Submission of self-attested document copies at any
+                       VeriShield branch or through a registered agent.
+                       Originals must be produced for in-person verification.
+
+  Aadhaar e-KYC      : XML-based Aadhaar e-KYC using OTP via UIDAI.
+                       Applicable for policies with annual premium up to
+                       Rs. 1,00,000.
+
+  Video KYC (V-CIP)  : Live video interaction with a VeriShield authorised
+                       official. Valid for all premium ranges. Available on
+                       the VeriShield mobile app.
+
+  CKYC               : Applicants with a 14-digit CKYC Identifier (KIN) can
+                       have records fetched directly from CKYCR (CERSAI).
+
+  DigiLocker         : Documents stored in the applicant's DigiLocker are
+                       accepted as valid originals with no additional
+                       self-attestation required.
+
+--------------------------------------------------------------------------------
+5. KYC FOR CORPORATE / NON-INDIVIDUAL POLICYHOLDERS
+--------------------------------------------------------------------------------
+The following documents are required for companies, firms, LLPs, trusts, etc.:
+
+  • Certificate of Incorporation / Registration Certificate
+  • Memorandum & Articles of Association / Partnership Deed
+  • Board Resolution authorising the signatory
+  • PAN Card of the entity
+  • Proof of registered address
+  • KYC of all Directors / Partners / Trustees / Beneficial Owners (≥ 25%)
+  • Udyog Aadhaar for MSME entities
+
+--------------------------------------------------------------------------------
+6. ENHANCED DUE DILIGENCE (EDD)
+--------------------------------------------------------------------------------
+EDD is triggered for:
+  • Politically Exposed Persons (PEPs) and their family members.
+  • Non-Resident Indians (NRIs) and foreign nationals.
+  • Customers from high-risk geographies (as per FIU-IND notifications).
+  • Customers with unclear source of premium funds.
+  • Any applicant flagged by VeriShield's AML screening.
+
+EDD requires:
+  • Source-of-funds declaration
+  • Wealth profile documentation
+  • May require a personal interview with a Compliance Officer
+
+--------------------------------------------------------------------------------
+7. KYC REFRESH & PERIODIC UPDATES
+--------------------------------------------------------------------------------
+
+  Risk Category           Re-KYC Frequency
+  ──────────────────────  ────────────────────────────────
+  Low Risk Customers      Every 10 years
+  Medium Risk Customers   Every 8 years
+  High Risk Customers     Every 2 years (annual review)
+  Change of Address       Updated proof within 30 days
+  Change of Name          Legal name-change document required
+
+--------------------------------------------------------------------------------
+8. NON-COMPLIANCE CONSEQUENCES
+--------------------------------------------------------------------------------
+Failure to comply with KYC requirements will result in:
+  • Refusal to issue a new insurance policy.
+  • Suspension of policy benefits and claim processing.
+  • Freezing of pending claim payouts.
+  • Reporting to FIU-IND under PMLA.
+  • Policy cancellation after 30-day notice period.
+  • Blacklisting on the Insurance Information Bureau (IIB) database.
+
+--------------------------------------------------------------------------------
+9. DATA PRIVACY & SECURITY
+--------------------------------------------------------------------------------
+All KYC data is stored in encrypted form and used solely for identity
+verification, regulatory compliance, and fraud prevention. Data is not shared
+with any third party except as required by law or IRDAI regulations.
+
+VeriShield is fully compliant with the Digital Personal Data Protection Act,
+2023 (DPDPA).
+
+--------------------------------------------------------------------------------
+10. CONTACT — KYC & COMPLIANCE
+--------------------------------------------------------------------------------
+
+  KYC Helpdesk           :  kyc@verishield.in  |  1800-209-8745 (Press 3)
+  Compliance Officer     :  Mr. Deepak Menon, Chief Compliance Officer
+  Email                  :  compliance@verishield.in
+  Address                :  VeriShield Insurance Group, Compliance Dept.,
+                            14th Floor, VeriShield Tower, Nariman Point,
+                            Mumbai – 400 021, Maharashtra, India.
+
+================================================================================
+            © 2026 VeriShield Insurance Group. All Rights Reserved.
+                     IRDAI Reg No: IRDAI/REG/2005/VIG-104
+================================================================================

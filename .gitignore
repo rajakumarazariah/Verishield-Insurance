@@ -1,0 +1,8 @@
+backend/__pycache__/
+backend/*.log
+frontend/node_modules/
+frontend/dist/
+*.pyc
+.env
+vite.err.log
+vite.out.log
