@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import os
 import re
 import secrets
@@ -16,6 +17,17 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from passlib.context import CryptContext
 from pydantic import BaseModel, Field
+
+from email_service import (
+    notify_application_approved,
+    notify_application_submitted,
+    notify_claim_approved,
+    notify_claim_submitted,
+    notify_registration,
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -670,6 +682,7 @@ def customer_register(request: CustomerRegisterRequest) -> AuthResponse:
     if not row:
         raise HTTPException(status_code=500, detail="Unable to register customer.")
     token = _create_customer_session(row["id"])
+    notify_registration(row["name"], row["email"])
     return AuthResponse(token=token, customer=_customer_to_response(row))
 
 
@@ -762,6 +775,13 @@ def create_application(
             (application["id"], document.filename, document.content_type, document.data_base64),
         )
 
+    notify_application_submitted(
+        customer["name"],
+        customer["email"],
+        application["id"],
+        request.product_type,
+    )
+
     return {
         "application": application,
         "message": "Application received and pending manual review.",
@@ -822,6 +842,14 @@ def create_claim(
             """,
             (claim["id"], document.filename, document.content_type, document.data_base64),
         )
+
+    notify_claim_submitted(
+        customer["name"],
+        customer["email"],
+        claim["id"],
+        claim["claim_type"],
+        claim["incident_date"],
+    )
 
     return {"claim": claim, "message": "Claim submitted successfully."}
 
@@ -900,6 +928,26 @@ def update_admin_decision(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Application not found.")
+
+    if request.status == "approved":
+        customer_row = _db_fetchone(
+            """
+            SELECT c.name, c.email, a.product_type
+            FROM applications a
+            JOIN customers c ON c.id = a.customer_id
+            WHERE a.id = %s
+            """,
+            (application_id,),
+        )
+        if customer_row:
+            notify_application_approved(
+                customer_row["name"],
+                customer_row["email"],
+                application_id,
+                customer_row["product_type"],
+                request.admin_notes,
+            )
+
     return {"application": row}
 
 
@@ -941,6 +989,27 @@ def update_claim_decision(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Claim not found.")
+
+    if request.status == "approved":
+        customer_row = _db_fetchone(
+            """
+            SELECT cu.name, cu.email, cl.claim_type
+            FROM claims cl
+            LEFT JOIN applications a ON a.id = cl.application_id
+            LEFT JOIN customers cu ON cu.id = COALESCE(cl.customer_id, a.customer_id)
+            WHERE cl.id = %s
+            """,
+            (claim_id,),
+        )
+        if customer_row and customer_row.get("email"):
+            notify_claim_approved(
+                customer_row["name"],
+                customer_row["email"],
+                claim_id,
+                customer_row["claim_type"],
+                request.admin_notes,
+            )
+
     return {"claim": row}
 
 

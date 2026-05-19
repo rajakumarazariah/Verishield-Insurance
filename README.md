@@ -1,109 +1,257 @@
-# VeriShield Insurance Website
+# VeriShield Insurance (MRN Insurance)
 
-FastAPI + React website for VeriShield Insurance Group.
+A full-stack insurance portal for **VeriShield Insurance Group**: public marketing site, AI policy assistant, password-protected customer portal, admin review console, document validation, and transactional email notifications.
 
-## Environment variables
+---
 
-Add these to `.env` in the project root:
+## What this project does
 
-```env
-GEMINI_API_KEY=your_real_key_here
-NEON_DATABASE_URL=postgresql://...
-CB_TXT_FOLDER=C:\path\to\MRN insurance\CB_Txt
-SESSION_SECRET=use-a-long-random-string
-ADMIN_PASSWORD=your-admin-review-password
+| Area | Description |
+|------|-------------|
+| **Public website** | Home, policy PDF downloads, and a Gemini-powered chatbot trained on policy text files in `CB_Txt/`. |
+| **Customer portal** | Register/login, apply for insurance (with family-member details on family plans), submit claims with uploads, view history. |
+| **AI document check** | On application submit, Gemini reviews uploads and stores **ok / not_ok** for admins only; customers see a simple “pending review” message. |
+| **Admin console** | Separate `admin.html` (not linked on the public site). Password-protected review of applications and claims; manual approve / reject / need info. |
+| **Email** | SMTP notifications on registration, application submit, claim submit, and when an application or claim is **approved**. |
+
+---
+
+## Project structure
+
+```
+MRN insurance/
+├── backend/
+│   ├── main.py              # FastAPI app, DB, auth, APIs, Gemini
+│   ├── email_service.py     # smtplib transactional email
+│   └── requirements.txt
+├── frontend/
+│   ├── index.html           # Public React app
+│   ├── admin.html           # Admin React app (separate entry)
+│   ├── src/
+│   │   ├── App.jsx          # Customer-facing UI
+│   │   ├── admin.jsx        # Admin review UI
+│   │   ├── api.js           # fetch helpers + auth headers
+│   │   └── styles.css
+│   └── vite.config.js       # Multi-page build (index + admin)
+├── CB_Txt/                  # Policy/KYC text for chat + validation
+├── PDF/                     # Downloadable policy PDFs
+├── company_overview.txt
+├── .env                     # Secrets (create from .env.example)
+└── .env.example
 ```
 
-Optional:
+---
 
-```env
-GEMINI_MODEL=gemini-1.5-flash
-GEMINI_VALIDATION_MODEL=gemini-2.5-flash
-VITE_API_BASE_URL=http://127.0.0.1:8001
+## Prerequisites
+
+- **Python 3.10+**
+- **Node.js 18+** (for the React frontend)
+- **PostgreSQL** (e.g. [Neon](https://neon.tech) — connection string in `.env`)
+- **Google Gemini API key** (chat + document validation)
+- **SMTP account** (Gmail App Password, SendGrid SMTP, etc.) for email
+
+---
+
+## Configuration
+
+Copy the example env file and edit values:
+
+```powershell
+copy .env.example .env
 ```
 
-## Database schema
+### Required variables
 
-On startup, the backend creates tables if missing and runs lightweight migrations (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) for:
+| Variable | Purpose |
+|----------|---------|
+| `GEMINI_API_KEY` | Google AI API key for chat and validation |
+| `NEON_DATABASE_URL` or `DATABASE_URL` | PostgreSQL connection string |
+| `SESSION_SECRET` | Long random string (session hardening) |
+| `ADMIN_PASSWORD` | Password for `admin.html` login |
+| `CB_TXT_FOLDER` | Absolute path to the `CB_Txt` directory |
 
-- `customers.password_hash`, `customers.address`
-- `claims.customer_id`, `claims.application_id`, and other claim fields
+### Email (SMTP)
 
-The `claims` table links to customers in two ways:
+| Variable | Purpose | Example |
+|----------|---------|---------|
+| `EMAIL_ENABLED` | Turn email on/off | `true` |
+| `SMTP_HOST` | Mail server hostname | `smtp.gmail.com` |
+| `SMTP_PORT` | Usually `587` (TLS) | `587` |
+| `SMTP_USER` | SMTP login username | `you@gmail.com` |
+| `SMTP_PASSWORD` | SMTP password or app password | *(see provider docs)* |
+| `SMTP_FROM_EMAIL` | “From” address | `you@gmail.com` |
+| `SMTP_FROM_NAME` | Display name | `VeriShield Insurance` |
+| `SMTP_USE_TLS` | Use STARTTLS | `true` |
 
-- **Direct:** `claims.customer_id` → `customers.id`
-- **Via application:** `claims.application_id` → `applications.id` → `applications.customer_id`
+**Gmail:** enable 2FA, then create an [App Password](https://myaccount.google.com/apppasswords) and use it as `SMTP_PASSWORD`.
 
-List and admin queries use both paths so older rows (application-only) still resolve correctly.
+If SMTP is missing or `EMAIL_ENABLED=false`, the API still works; emails are skipped and a warning is logged.
 
-If you see `UndefinedColumn` errors for `claims`, **restart the FastAPI server** once so migrations run. If the table was created manually with a different layout, drop and recreate it:
+### Optional
+
+| Variable | Default |
+|----------|---------|
+| `GEMINI_MODEL` | `gemini-1.5-flash` |
+| `GEMINI_VALIDATION_MODEL` | `gemini-2.5-flash` |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8001` |
+
+---
+
+## Run locally
+
+### 1. Backend
+
+```powershell
+cd backend
+pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8001 --reload
+```
+
+On startup the app creates tables and runs column migrations automatically.
+
+### 2. Frontend (development)
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+| URL | Page |
+|-----|------|
+| http://127.0.0.1:5174 | Public site |
+| http://127.0.0.1:5174/#portal | Customer portal |
+| http://127.0.0.1:5174/admin.html | Admin review |
+
+### 3. Production-style (single server)
+
+```powershell
+cd frontend
+npm run build
+cd ..\backend
+python -m uvicorn main:app --host 127.0.0.1 --port 8001
+```
+
+Open http://127.0.0.1:8001/ and http://127.0.0.1:8001/admin.html (serves `frontend/dist`).
+
+---
+
+## User flows
+
+### Customer
+
+1. **Register** — name, email, phone, address, password → welcome email.
+2. **Login** — email + password → Bearer token stored in browser (`mrnSessionToken`).
+3. **Apply** — product, details, KYC uploads → confirmation email; status `pending_admin_review`.
+4. **Submit claim** — type, date, description, documents → confirmation email.
+5. **History** — applications and claims show admin status (not raw AI validation).
+
+### Admin
+
+1. Open **admin.html** (bookmark only; no public nav link).
+2. Sign in with `ADMIN_PASSWORD`.
+3. **Applications** — see AI document check (ok / not ok + summary), applicant JSON, approve / reject / need info.
+4. **Claims** — review submissions, set status; **approved** sends an approval email to the customer.
+
+---
+
+## Email notifications
+
+Implemented in [`backend/email_service.py`](backend/email_service.py) using Python’s **`smtplib`** (no extra packages).
+
+| Event | Trigger | Email subject (example) |
+|-------|---------|---------------------------|
+| Registration | `POST /api/customer/register` | Welcome to VeriShield Insurance |
+| Application submitted | `POST /api/applications` | Application #123 received — Health Insurance |
+| Claim submitted | `POST /api/claims` | Claim #45 submitted — Health |
+| Application approved | Admin sets status to `approved` | Application #123 approved — … |
+| Claim approved | Admin sets status to `approved` | Claim #45 approved — … |
+
+Emails are sent **after** the database action succeeds. Failures are logged but do not block the HTTP response.
+
+---
+
+## Database
+
+PostgreSQL tables (created on startup):
+
+- `customers`, `customer_sessions` — accounts and login tokens  
+- `applications`, `application_documents` — insurance applications  
+- `claims`, `claim_documents` — claims (linked via `customer_id` and/or `application_id`)  
+- `admin_sessions` — admin tokens  
+- `chat_messages` — optional customer chat history  
+
+**Claims migrations:** older databases may lack `customer_id` / `application_id` on `claims`. Restart the backend once to apply `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. If problems persist:
 
 ```sql
 DROP TABLE IF EXISTS claim_documents;
 DROP TABLE IF EXISTS claims;
 ```
 
-Then restart uvicorn; tables are recreated automatically.
+Then restart uvicorn.
 
-## Run the backend
+---
 
-```powershell
-cd "C:\Users\rajsa\OneDrive\Desktop\py--workspace\rasa\MRN insurance\backend"
-pip install -r requirements.txt
-python -m uvicorn main:app --host 127.0.0.1 --port 8001
-```
+## API reference
 
-## Run the frontend
+### Public
 
-```powershell
-cd "C:\Users\rajsa\OneDrive\Desktop\py--workspace\rasa\MRN insurance\frontend"
-npm.cmd install
-npm.cmd run dev
-```
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/health` | Health check |
+| GET | `/api/company` | Company info |
+| GET | `/api/policies` | PDF list |
+| GET | `/api/policies/{file}/download` | Download PDF |
+| POST | `/api/chat` | Policy Q&A (no login) |
 
-- Public site: `http://127.0.0.1:5174`
-- Admin review (not linked from public nav): `http://127.0.0.1:5174/admin.html`
+### Customer (header: `Authorization: Bearer <token>`)
 
-After `npm run build`, serve from the backend at `http://127.0.0.1:8001/` and `http://127.0.0.1:8001/admin.html`.
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/customer/register` | Create account |
+| POST | `/api/customer/login` | Login |
+| GET | `/api/customer/me` | Profile |
+| POST | `/api/customer/logout` | End session |
+| POST | `/api/customer/chat` | Logged-in policy chat |
+| POST | `/api/applications` | Submit application + uploads |
+| GET | `/api/customer/applications` | List my applications |
+| POST | `/api/claims` | Submit claim + uploads |
+| GET | `/api/claims` | List my claims |
 
-## Customer portal
+### Admin (header: `Authorization: Bearer <admin_token>`)
 
-- Register with name, email, phone, address, and password
-- Login with email and password
-- Apply for insurance (including family members on Family Health Insurance)
-- Submit claims with supporting documents
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/admin/login` | Body: `{ "password": "..." }` |
+| GET | `/api/admin/applications` | All applications |
+| PATCH | `/api/admin/applications/{id}` | Decision + notes |
+| GET | `/api/admin/claims` | All claims |
+| PATCH | `/api/admin/claims/{id}` | Update claim status |
 
-## Admin review
+---
 
-Open `admin.html` directly. Sign in with `ADMIN_PASSWORD` to:
+## Security notes
 
-- Review applications with AI document check (ok / not ok) and make manual approve / reject decisions
-- Review and update claim statuses
+- Customer passwords are **bcrypt**-hashed; API uses opaque session tokens (not JWT in cookies).
+- Admin uses a single shared password from `.env` — suitable for demos; production should use per-user admin accounts and HTTPS.
+- Never commit `.env` or real SMTP/Gemini keys to git.
+- Document uploads are stored as base64 in PostgreSQL (demo-friendly; large production systems would use object storage).
 
-## API overview
+---
 
-| Method | Path | Auth |
-|--------|------|------|
-| POST | `/api/customer/register` | Public |
-| POST | `/api/customer/login` | Public |
-| GET | `/api/customer/me` | Customer Bearer |
-| POST | `/api/customer/logout` | Customer Bearer |
-| POST | `/api/customer/chat` | Customer Bearer |
-| POST | `/api/applications` | Customer Bearer |
-| GET | `/api/customer/applications` | Customer Bearer |
-| POST | `/api/claims` | Customer Bearer |
-| GET | `/api/claims` | Customer Bearer |
-| POST | `/api/admin/login` | Public |
-| GET | `/api/admin/applications` | Admin Bearer |
-| PATCH | `/api/admin/applications/{id}` | Admin Bearer |
-| GET | `/api/admin/claims` | Admin Bearer |
-| PATCH | `/api/admin/claims/{id}` | Admin Bearer |
+## Troubleshooting
 
-### Claims data model
+| Problem | What to try |
+|---------|-------------|
+| `UndefinedColumn` on `claims` | Restart backend; see database section above |
+| Chat/validation errors | Check `GEMINI_API_KEY` and `CB_TXT_FOLDER` |
+| Emails not sent | Set `EMAIL_ENABLED=true`, verify SMTP vars; check backend logs |
+| Gmail blocks login | Use an App Password, not your normal Gmail password |
+| Frontend can’t reach API | Set `VITE_API_BASE_URL=http://127.0.0.1:8001` and rebuild |
+| 401 on portal actions | Log in again; token may have expired (7 days) |
 
-| Column | Purpose |
-|--------|---------|
-| `customer_id` | Owner of the claim (set on every new submission) |
-| `application_id` | Optional link to an existing application |
-| `claim_type`, `incident_date`, `description` | Claim details |
-| `status`, `admin_notes`, `reviewed_at` | Admin workflow |
+---
+
+## License / attribution
+
+Demo insurance portal for VeriShield / MRN Insurance. Policy text and PDFs are local fixtures for RAG and validation.
