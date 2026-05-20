@@ -187,3 +187,58 @@ def notify_claim_approved(
         "<p>VeriShield Insurance Group</p>"
     )
     return send_email(email, subject, text, html)
+
+
+def notify_application_rejected(
+    name: str,
+    email: str,
+    application_id: int,
+    product_type: str,
+    admin_notes: str = "",
+) -> bool:
+    subject = f"Application #{application_id} update — {product_type}"
+    notes_block = f"\n\nNotes from our team:\n{admin_notes}\n" if admin_notes.strip() else ""
+    notes_html = f"<p><strong>Notes from our team:</strong><br>{admin_notes}</p>" if admin_notes.strip() else ""
+    text = (
+        f"Hello {name},\n\n"
+        f"Your insurance application #{application_id} ({product_type}) has been rejected.\n"
+        f"{notes_block}\n"
+        "If you need help, please contact support or submit a new application with updated details.\n\n"
+        "VeriShield Insurance Group\n"
+    )
+    html = (
+        f"<p>Hello <strong>{name}</strong>,</p>"
+        f"<p>Your insurance application <strong>#{application_id}</strong> "
+        f"({product_type}) has been <strong>rejected</strong>.</p>"
+        f"{notes_html}"
+        "<p>If you need help, please contact support or submit a new application with updated details.</p>"
+        "<p>VeriShield Insurance Group</p>"
+    )
+    return send_email(email, subject, text, html)
+
+
+def notify_claim_rejected(
+    name: str,
+    email: str,
+    claim_id: int,
+    claim_type: str,
+    admin_notes: str = "",
+) -> bool:
+    subject = f"Claim #{claim_id} update — {claim_type}"
+    notes_block = f"\n\nNotes from our team:\n{admin_notes}\n" if admin_notes.strip() else ""
+    notes_html = f"<p><strong>Notes from our team:</strong><br>{admin_notes}</p>" if admin_notes.strip() else ""
+    text = (
+        f"Hello {name},\n\n"
+        f"Your claim #{claim_id} ({claim_type}) has been rejected.\n"
+        f"{notes_block}\n"
+        "If you need help, please contact support for next steps.\n\n"
+        "VeriShield Insurance Group\n"
+    )
+    html = (
+        f"<p>Hello <strong>{name}</strong>,</p>"
+        f"<p>Your claim <strong>#{claim_id}</strong> ({claim_type}) has been <strong>rejected</strong>.</p>"
+        f"{notes_html}"
+        "<p>If you need help, please contact support for next steps.</p>"
+        "<p>VeriShield Insurance Group</p>"
+    )
+    return send_email(email, subject, text, html)

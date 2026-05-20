@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { clearAdminToken, fetchJson, getAdminToken, saveAdminToken } from "./api.js";
+import { clearAdminToken, fetchAdminBlob, fetchJson, getAdminToken, saveAdminToken } from "./api.js";
 
 function AdminApp() {
   const [token, setToken] = useState(() => getAdminToken());
@@ -85,8 +85,83 @@ function AdminApp() {
   );
 }
 
+function AdminDocumentsList({ listPath, filePathPrefix, title = "Uploaded documents" }) {
+  const [documents, setDocuments] = useState([]);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetchJson(listPath, {}, "admin");
+        if (!cancelled) {
+          setDocuments(response.data.documents ?? []);
+        }
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(loadError?.message ?? "Could not load documents.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoaded(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [listPath]);
+
+  async function viewDocument(documentId) {
+    try {
+      const { url, revoke } = await fetchAdminBlob(`${filePathPrefix}/${documentId}/file`);
+      const opened = window.open(url, "_blank", "noopener,noreferrer");
+      if (!opened) {
+        revoke();
+        window.alert("Pop-up blocked. Allow pop-ups to view the document.");
+        return;
+      }
+      window.setTimeout(revoke, 120_000);
+    } catch (viewError) {
+      window.alert(viewError?.message ?? "Unable to open document.");
+    }
+  }
+
+  if (!loaded) {
+    return <p className="admin-doc-loading">Loading documents…</p>;
+  }
+  if (error) {
+    return <div className="chat-error">{error}</div>;
+  }
+  if (!documents.length) {
+    return null;
+  }
+
+  return (
+    <div className="admin-uploaded-docs">
+      <strong>{title}</strong>
+      <ul className="admin-doc-list">
+        {documents.map((doc) => (
+          <li key={doc.id}>
+            <button className="linkish-button" onClick={() => viewDocument(doc.id)} type="button">
+              {doc.filename}
+            </button>
+            <span className="admin-doc-muted"> · {doc.content_type}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function DocumentCheckSummary({ validation }) {
-  if (!validation) return null;
+  if (!validation || typeof validation !== "object") return null;
+  const hasSignal =
+    Boolean(validation.summary) ||
+    validation.document_check != null ||
+    validation.status != null;
+  if (!hasSignal && Object.keys(validation).length === 0) return null;
   const check = validation.document_check || validation.status || "not_ok";
   const label = check === "ok" ? "ok" : "not_ok";
   return (
@@ -162,6 +237,10 @@ function ApplicationsReview() {
               <StatusPill status={application.validation_status} />
             </div>
             <DocumentCheckSummary validation={application.validation_result} />
+            <AdminDocumentsList
+              filePathPrefix="/api/admin/application-documents"
+              listPath={`/api/admin/applications/${application.id}/documents`}
+            />
             <ApplicantDetails details={application.applicant_details} />
             <div className="admin-meta">
               <span>{application.document_count} uploaded documents</span>
@@ -229,6 +308,21 @@ function ApplicantDetails({ details: rawDetails }) {
   );
 }
 
+function claimAiDocStatusLabel(claim) {
+  let v = claim.validation_result;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return "—";
+    }
+  }
+  if (!v || typeof v !== "object") return "—";
+  const hasSignal = Boolean(v.summary) || v.document_check != null || v.status != null;
+  if (!hasSignal) return "—";
+  return claim.validation_status ?? "—";
+}
+
 function ClaimsReview() {
   const [claims, setClaims] = useState([]);
   const [error, setError] = useState("");
@@ -289,8 +383,14 @@ function ClaimsReview() {
               </div>
               <StatusPill status={claim.status} />
             </div>
+            <DocumentCheckSummary validation={claim.validation_result} />
             <p>{claim.description}</p>
+            <AdminDocumentsList
+              filePathPrefix="/api/admin/claim-documents"
+              listPath={`/api/admin/claims/${claim.id}/documents`}
+            />
             <div className="admin-meta">
+              <span>AI doc check: {claimAiDocStatusLabel(claim)}</span>
               <span>Incident: {claim.incident_date}</span>
               {claim.application_id ? <span>Application #{claim.application_id}</span> : null}
               <span>{claim.document_count} documents</span>

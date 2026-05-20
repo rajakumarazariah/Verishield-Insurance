@@ -70,6 +70,42 @@ export async function fetchJson(path, options = {}, auth = "none") {
   throw lastError;
 }
 
+/** Fetch a binary resource with admin Bearer token; returns an object URL to open or download. */
+export async function fetchAdminBlob(path) {
+  const headers = { Authorization: `Bearer ${getAdminToken()}` };
+  let lastError;
+  for (const base of API_BASE_CANDIDATES) {
+    try {
+      const response = await fetch(`${base}${path}`, { headers });
+      if (!response.ok) {
+        let message = response.statusText;
+        const ct = response.headers.get("content-type") ?? "";
+        if (ct.includes("application/json")) {
+          const body = await response.json();
+          if (typeof body.detail === "string") {
+            message = body.detail;
+          }
+        } else {
+          const text = await response.text();
+          if (text) {
+            message = text.slice(0, 200);
+          }
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      return {
+        url,
+        revoke: () => URL.revokeObjectURL(url),
+      };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 export function fileToUpload(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

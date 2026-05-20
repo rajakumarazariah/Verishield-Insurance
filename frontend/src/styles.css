@@ -717,6 +717,45 @@ h1 {
   background: #f8fbf9;
 }
 
+.admin-uploaded-docs {
+  margin-top: 4px;
+}
+
+.admin-uploaded-docs strong {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.admin-doc-list {
+  list-style: disc;
+  margin: 0 0 0 1.25rem;
+  padding: 0;
+}
+
+.admin-doc-list li {
+  margin-bottom: 4px;
+}
+
+.linkish-button {
+  background: none;
+  border: 0;
+  color: #0d6b5c;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.linkish-button:hover {
+  color: #094a40;
+}
+
+.admin-doc-loading,
+.admin-doc-muted {
+  color: #5c6f6b;
+  font-size: 0.95rem;
+}
+
 .admin-meta {
   background: #f2f6f4;
   border-radius: 8px;

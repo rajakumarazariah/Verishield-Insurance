@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import secrets
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -13,15 +14,17 @@ from urllib.request import Request, urlopen
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from passlib.context import CryptContext
 from pydantic import BaseModel, Field
 
 from email_service import (
     notify_application_approved,
+    notify_application_rejected,
     notify_application_submitted,
     notify_claim_approved,
+    notify_claim_rejected,
     notify_claim_submitted,
     notify_registration,
 )
@@ -309,6 +312,7 @@ def _migrate_columns() -> None:
     migrations = [
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS password_hash TEXT",
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES customers(id) ON DELETE CASCADE",
         "ALTER TABLE claims ADD COLUMN IF NOT EXISTS customer_id INTEGER REFERENCES customers(id) ON DELETE CASCADE",
         "ALTER TABLE claims ADD COLUMN IF NOT EXISTS application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL",
         "ALTER TABLE claims ADD COLUMN IF NOT EXISTS claim_type TEXT",
@@ -318,6 +322,10 @@ def _migrate_columns() -> None:
         "ALTER TABLE claims ADD COLUMN IF NOT EXISTS admin_notes TEXT",
         "ALTER TABLE claims ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
         "ALTER TABLE claims ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS validation_status TEXT NOT NULL DEFAULT 'pending'",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS validation_result JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "UPDATE claims SET customer_id = user_id WHERE customer_id IS NULL AND user_id IS NOT NULL",
+        "UPDATE claims SET user_id = customer_id WHERE user_id IS NULL AND customer_id IS NOT NULL",
     ]
     for statement in migrations:
         _db_execute(statement)
@@ -376,12 +384,15 @@ def _init_db() -> None:
 
     CREATE TABLE IF NOT EXISTS claims (
       id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
       customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
       application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL,
       claim_type TEXT NOT NULL,
       incident_date TEXT NOT NULL,
       description TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'submitted',
+      validation_status TEXT NOT NULL DEFAULT 'pending',
+      validation_result JSONB NOT NULL DEFAULT '{}'::jsonb,
       admin_notes TEXT,
       reviewed_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -515,6 +526,21 @@ def _list_policies() -> list[dict[str, str | int]]:
     return policies
 
 
+def _user_parts_for_documents(prompt: str, documents: list[UploadedDocument]) -> list[dict[str, Any]]:
+    parts: list[dict[str, Any]] = [{"text": prompt}]
+    for document in documents:
+        parts.append({"text": f"Uploaded document: {document.filename} ({document.content_type})"})
+        parts.append(
+            {
+                "inlineData": {
+                    "mimeType": document.content_type or "application/octet-stream",
+                    "data": document.data_base64,
+                }
+            }
+        )
+    return parts
+
+
 def _json_from_model_text(text: str) -> dict[str, Any]:
     cleaned = text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
@@ -548,18 +574,48 @@ def _validate_documents_with_gemini(application: InsuranceApplicationRequest) ->
         "Validate these uploads for identity, address, DOB when required, product-specific requirements, "
         "expiry dates, consistency with applicant details and missing/unclear evidence."
     )
-    parts: list[dict[str, Any]] = [{"text": prompt}]
-    for document in application.documents:
-        parts.append({"text": f"Uploaded document: {document.filename} ({document.content_type})"})
-        parts.append(
-            {
-                "inlineData": {
-                    "mimeType": document.content_type or "application/octet-stream",
-                    "data": document.data_base64,
-                }
-            }
-        )
+    parts = _user_parts_for_documents(prompt, application.documents)
 
+    answer = _ask_gemini(prompt, system_instruction, model=GEMINI_VALIDATION_MODEL, parts=parts)
+    result = _json_from_model_text(answer)
+    check = str(result.get("document_check", "not_ok")).lower()
+    if check not in {"ok", "not_ok"}:
+        result["document_check"] = "not_ok"
+    else:
+        result["document_check"] = check
+    if not result.get("summary"):
+        result["summary"] = "Document validation completed."
+    return result, document_names
+
+
+def _validate_claim_documents_with_gemini(
+    documents: list[UploadedDocument],
+    claim_type: str,
+    incident_date: str,
+    description: str,
+    product_type: str | None,
+) -> tuple[dict[str, Any], list[str]]:
+    if product_type:
+        requirements, document_names = _read_policy_requirements(product_type)
+    else:
+        requirements, document_names = _read_policy_documents()
+    system_instruction = (
+        "You are a strict insurance document validation reviewer for MRN Insurance. "
+        "Validate uploaded claim evidence documents against the supplied policy requirements and claim context. "
+        "Use the uploaded files as evidence. Return only JSON with keys: document_check and summary. "
+        "document_check must be exactly ok or not_ok. "
+        "summary must be 1-3 sentences explaining the decision for an admin reviewer."
+    )
+    prompt = (
+        f"Claim type: {claim_type}\n"
+        f"Incident date: {incident_date}\n"
+        f"Claim description: {description}\n"
+        f"Linked insurance product (if any): {product_type or 'none — use general policy requirements'}\n\n"
+        f"Policy and documentation requirements:\n{requirements}\n\n"
+        "Validate whether the uploads reasonably support this claim: expected evidence types (bills, reports, photos, "
+        "ID, policy copy where relevant), legibility, consistency with dates and claim description, and obvious gaps."
+    )
+    parts = _user_parts_for_documents(prompt, documents)
     answer = _ask_gemini(prompt, system_instruction, model=GEMINI_VALIDATION_MODEL, parts=parts)
     result = _json_from_model_text(answer)
     check = str(result.get("document_check", "not_ok")).lower()
@@ -809,26 +865,43 @@ def create_claim(
 ) -> dict[str, Any]:
     _assert_valid_uploads(request.documents)
 
+    linked_product_type: str | None = None
     if request.application_id is not None:
         app_row = _db_fetchone(
-            "SELECT id FROM applications WHERE id = %s AND customer_id = %s",
+            "SELECT id, product_type FROM applications WHERE id = %s AND customer_id = %s",
             (request.application_id, customer["id"]),
         )
         if not app_row:
             raise HTTPException(status_code=404, detail="Linked application not found.")
+        linked_product_type = app_row.get("product_type")
+
+    validation_result, _documents_used = _validate_claim_documents_with_gemini(
+        request.documents,
+        request.claim_type.strip(),
+        request.incident_date.strip(),
+        request.description.strip(),
+        linked_product_type,
+    )
+    validation_status = str(validation_result.get("document_check", "not_ok"))
 
     claim = _db_fetchone(
         """
-        INSERT INTO claims (customer_id, application_id, claim_type, incident_date, description)
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING id, customer_id, application_id, claim_type, incident_date, description, status, created_at
+        INSERT INTO claims (
+          user_id, customer_id, application_id, claim_type, incident_date, description,
+          validation_status, validation_result
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        RETURNING id, customer_id, application_id, claim_type, incident_date, description, status, validation_status, created_at
         """,
         (
+            customer["id"],
             customer["id"],
             request.application_id,
             request.claim_type.strip(),
             request.incident_date.strip(),
             request.description.strip(),
+            validation_status,
+            json.dumps(validation_result),
         ),
     )
     if not claim:
@@ -861,11 +934,12 @@ def list_customer_claims(customer: Annotated[dict[str, Any], Depends(get_current
         """
         SELECT cl.id, cl.application_id, cl.claim_type, cl.incident_date, cl.description,
                cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at,
+               cl.validation_status, cl.validation_result,
                COUNT(doc.id) AS document_count
         FROM claims cl
         LEFT JOIN applications a ON a.id = cl.application_id
         LEFT JOIN claim_documents doc ON doc.claim_id = cl.id
-        WHERE cl.customer_id = %s OR a.customer_id = %s
+        WHERE COALESCE(cl.customer_id, cl.user_id) = %s OR a.customer_id = %s
         GROUP BY cl.id
         ORDER BY cl.created_at DESC
         """,
@@ -929,7 +1003,7 @@ def update_admin_decision(
     if not row:
         raise HTTPException(status_code=404, detail="Application not found.")
 
-    if request.status == "approved":
+    if request.status in {"approved", "rejected"}:
         customer_row = _db_fetchone(
             """
             SELECT c.name, c.email, a.product_type
@@ -940,13 +1014,22 @@ def update_admin_decision(
             (application_id,),
         )
         if customer_row:
-            notify_application_approved(
-                customer_row["name"],
-                customer_row["email"],
-                application_id,
-                customer_row["product_type"],
-                request.admin_notes,
-            )
+            if request.status == "approved":
+                notify_application_approved(
+                    customer_row["name"],
+                    customer_row["email"],
+                    application_id,
+                    customer_row["product_type"],
+                    request.admin_notes,
+                )
+            else:
+                notify_application_rejected(
+                    customer_row["name"],
+                    customer_row["email"],
+                    application_id,
+                    customer_row["product_type"],
+                    request.admin_notes,
+                )
 
     return {"application": row}
 
@@ -958,14 +1041,16 @@ def admin_claims(_admin: Annotated[None, Depends(get_admin_session)]) -> dict[st
         SELECT
           cl.id, cl.application_id, cl.claim_type, cl.incident_date, cl.description,
           cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at,
+          cl.validation_status, cl.validation_result,
           cu.name AS customer_name, cu.email AS customer_email,
           COUNT(doc.id) AS document_count
         FROM claims cl
         LEFT JOIN applications a ON a.id = cl.application_id
-        LEFT JOIN customers cu ON cu.id = COALESCE(cl.customer_id, a.customer_id)
+        LEFT JOIN customers cu ON cu.id = COALESCE(cl.customer_id, cl.user_id, a.customer_id)
         LEFT JOIN claim_documents doc ON doc.claim_id = cl.id
         GROUP BY cl.id, cl.application_id, cl.claim_type, cl.incident_date, cl.description,
-                 cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at, cu.name, cu.email
+                 cl.status, cl.admin_notes, cl.reviewed_at, cl.created_at,
+                 cl.validation_status, cl.validation_result, cu.name, cu.email
         ORDER BY cl.created_at DESC
         """
     )
@@ -990,27 +1075,134 @@ def update_claim_decision(
     if not row:
         raise HTTPException(status_code=404, detail="Claim not found.")
 
-    if request.status == "approved":
+    if request.status in {"approved", "rejected"}:
         customer_row = _db_fetchone(
             """
             SELECT cu.name, cu.email, cl.claim_type
             FROM claims cl
             LEFT JOIN applications a ON a.id = cl.application_id
-            LEFT JOIN customers cu ON cu.id = COALESCE(cl.customer_id, a.customer_id)
+            LEFT JOIN customers cu ON cu.id = COALESCE(cl.customer_id, cl.user_id, a.customer_id)
             WHERE cl.id = %s
             """,
             (claim_id,),
         )
         if customer_row and customer_row.get("email"):
-            notify_claim_approved(
-                customer_row["name"],
-                customer_row["email"],
-                claim_id,
-                customer_row["claim_type"],
-                request.admin_notes,
-            )
+            if request.status == "approved":
+                notify_claim_approved(
+                    customer_row["name"],
+                    customer_row["email"],
+                    claim_id,
+                    customer_row["claim_type"],
+                    request.admin_notes,
+                )
+            else:
+                notify_claim_rejected(
+                    customer_row["name"],
+                    customer_row["email"],
+                    claim_id,
+                    customer_row["claim_type"],
+                    request.admin_notes,
+                )
 
     return {"claim": row}
+
+
+@app.get("/api/admin/applications/{application_id}/documents")
+def admin_application_documents(
+    application_id: int,
+    _admin: Annotated[None, Depends(get_admin_session)],
+) -> dict[str, Any]:
+    exists = _db_fetchone("SELECT id FROM applications WHERE id = %s", (application_id,))
+    if not exists:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    rows = _db_fetchall(
+        """
+        SELECT id, filename, content_type, created_at
+        FROM application_documents
+        WHERE application_id = %s
+        ORDER BY id
+        """,
+        (application_id,),
+    )
+    return {"documents": rows}
+
+
+@app.get("/api/admin/application-documents/{document_id}/file")
+def admin_application_document_file(
+    document_id: int,
+    _admin: Annotated[None, Depends(get_admin_session)],
+) -> Response:
+    row = _db_fetchone(
+        """
+        SELECT filename, content_type, content_base64
+        FROM application_documents
+        WHERE id = %s
+        """,
+        (document_id,),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    try:
+        data = base64.b64decode(row["content_base64"], validate=True)
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail="Stored document is corrupted.") from error
+    media = row["content_type"] or "application/octet-stream"
+    filename = row["filename"] or "document"
+    encoded = urllib.parse.quote(filename)
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{encoded}"},
+    )
+
+
+@app.get("/api/admin/claims/{claim_id}/documents")
+def admin_claim_documents_list(
+    claim_id: int,
+    _admin: Annotated[None, Depends(get_admin_session)],
+) -> dict[str, Any]:
+    exists = _db_fetchone("SELECT id FROM claims WHERE id = %s", (claim_id,))
+    if not exists:
+        raise HTTPException(status_code=404, detail="Claim not found.")
+    rows = _db_fetchall(
+        """
+        SELECT id, filename, content_type, created_at
+        FROM claim_documents
+        WHERE claim_id = %s
+        ORDER BY id
+        """,
+        (claim_id,),
+    )
+    return {"documents": rows}
+
+
+@app.get("/api/admin/claim-documents/{document_id}/file")
+def admin_claim_document_file(
+    document_id: int,
+    _admin: Annotated[None, Depends(get_admin_session)],
+) -> Response:
+    row = _db_fetchone(
+        """
+        SELECT filename, content_type, content_base64
+        FROM claim_documents
+        WHERE id = %s
+        """,
+        (document_id,),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    try:
+        data = base64.b64decode(row["content_base64"], validate=True)
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail="Stored document is corrupted.") from error
+    media = row["content_type"] or "application/octet-stream"
+    filename = row["filename"] or "document"
+    encoded = urllib.parse.quote(filename)
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{encoded}"},
+    )
 
 
 @app.get("/api/policies/{filename}/download")
